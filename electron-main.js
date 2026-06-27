@@ -1,7 +1,8 @@
 /**
  * electron-main.js
  * Punto de entrada de Electron para Kaan Luum POS.
- * Levanta el servidor Express localmente y abre la ventana en modo kiosko.
+ * Levanta el servidor Express localmente y abre la ventana con barra de
+ * título normal (minimizar, maximizar/restaurar, cerrar), maximizada.
  */
 
 const { app, BrowserWindow, ipcMain } = require('electron');
@@ -120,15 +121,19 @@ function configurarArranqueAutomatico() {
 // ── 3. Crear la ventana principal ────────────────────────────────────────────
 function createWindow() {
   mainWindow = new BrowserWindow({
-    fullscreen: true,
-    kiosk: true,            // Pantalla completa real — sin barra de título/dirección
-    autoHideMenuBar: true,
+    show: false,            // se muestra ya maximizada en 'ready-to-show' (evita parpadeo)
+    autoHideMenuBar: true,  // oculta el menú Archivo/Edición; conserva minimizar/maximizar/cerrar
     icon: path.join(__dirname, 'public', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'electron-preload.js'),
       contextIsolation: true,
       nodeIntegration: false
     }
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.maximize();
+    mainWindow.show();
   });
 
   // Esperar a que Express esté listo (reintenta hasta ~10 s)
@@ -149,16 +154,6 @@ function createWindow() {
     if (attempts < 20) setTimeout(load, 500);
   };
   load();
-
-  // Deshabilitar atajos que podrían romper el kiosko
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    const blocked = (input.alt && input.key === 'F4') ||
-                    (input.control && input.key === 'w') ||
-                    (input.control && input.key === 'r') ||
-                    (input.key === 'F5') ||
-                    (input.key === 'F11');
-    if (blocked) event.preventDefault();
-  });
 
   mainWindow.on('closed', () => { mainWindow = null; });
 }

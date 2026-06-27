@@ -8,7 +8,7 @@ let repository;
 
 if (process.env.VERCEL) {
   const { createDemoRepository } = require('./services/demo-repository');
-  repository = { caja: createDemoRepository(), pos: {} };
+  repository = { caja: createDemoRepository() };
 } else {
   const sqlite = require('./database');
   repository = sqlite.getDefaultRepository();

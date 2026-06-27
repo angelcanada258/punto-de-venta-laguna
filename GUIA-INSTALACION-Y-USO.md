@@ -10,7 +10,8 @@ instalar, usar y mantener el sistema en la computadora del negocio.
 
 - Registra entradas/salidas y cobros de brazaletes.
 - Funciona como una **aplicación de escritorio de Windows** (no es una página web).
-- Se abre en **pantalla completa** (modo kiosko) y se inicia **sola al encender la PC**.
+- Se abre **maximizada, con barra de título normal** (minimizar, restaurar, cerrar) y se
+  inicia **sola al encender la PC**.
 - Imprime tickets en la **impresora térmica predeterminada** automáticamente.
 - Guarda toda la información en la propia computadora y hace **respaldos automáticos diarios**.
 
@@ -75,14 +76,15 @@ y edita el PIN de cada usuario. No dejes los PINs de fábrica.
 
 ## 4. Uso diario
 
-- **Encender:** prende la computadora. El sistema se abre solo en pantalla completa.
+- **Encender:** prende la computadora. El sistema se abre solo, maximizado.
 - **Operar:** inicia sesión con tu usuario y PIN, abre el turno (fondo de caja) y empieza a cobrar.
-- **Apagar al final del día:** en el menú lateral presiona el botón rojo **"⏻ Salir / Apagar"**.
-  Te pedirá el **PIN de administrador** (para que un cliente no pueda cerrarlo). Tras salir,
-  apaga la computadora normalmente desde Windows.
+- **Apagar al final del día:** en el menú lateral presiona el botón rojo **"⏻ Salir / Apagar"**
+  (pide el **PIN de administrador**) o cierra la ventana con la **X** de la barra de título.
+  Tras salir, apaga la computadora normalmente desde Windows.
 
-> El sistema bloquea atajos como Alt+F4 o F11 para que nadie cierre la app por accidente.
-> La **única** forma de salir es el botón "Salir / Apagar" con el PIN de admin.
+> La ventana tiene barra de título normal (minimizar, restaurar, cerrar). Si el negocio
+> necesita que el personal no pueda minimizar ni cerrar la app por accidente, pídele al
+> desarrollador que reactive el modo kiosko.
 
 ---
 

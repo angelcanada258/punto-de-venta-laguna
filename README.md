@@ -1,15 +1,14 @@
 # Kaan Luum · Punto de Venta
 
 Punto de venta para la venta de boletos (brazaletes) de la Laguna de Kaan Luum,
-Tulum. Pensado para correr de forma local en una terminal touch dedicada, en
-modo kiosko, con impresora térmica de tickets.
+Tulum. Pensado para correr de forma local en una terminal touch dedicada, con
+impresora térmica de tickets.
 
 ## Requisitos
 
 - Node.js 20, 22, 23 o 24
 - npm
-- Windows 10/11 con Google Chrome o Microsoft Edge instalado (para el modo
-  kiosko)
+- Windows 10/11
 - Impresora térmica configurada como impresora predeterminada de Windows
 
 ## Instalación
@@ -20,22 +19,11 @@ npm install
 npm start
 ```
 
-Abre `http://localhost:3000` en el navegador de la terminal.
-
-## Arranque automático en la terminal touch
-
-`scripts/iniciar-pos.bat` levanta el servidor local y abre el navegador en
-modo kiosko (pantalla completa, sin barra de direcciones, **impresión
-silenciosa** a la impresora térmica predeterminada — sin diálogo de impresión
-en cada venta):
-
-1. Confirma que la impresora térmica esté configurada como predeterminada en
-   Windows (Configuración → Impresoras y escáneres).
-2. Prueba el arranque manual: doble clic en `scripts\iniciar-pos.bat`.
-3. Para que la terminal quede lista sola al encender la máquina: crea un
-   acceso directo a `iniciar-pos.bat` dentro de la carpeta de inicio de
-   Windows (`Win+R` → escribe `shell:startup` → Enter → pega el acceso
-   directo ahí).
+Abre `http://localhost:3000` en el navegador para probar la API durante el
+desarrollo. La app real para el negocio se distribuye como ejecutable de
+Electron (`npm run electron` para probar, `npm run dist` para generar el
+instalador) — ver `scripts/iniciar-pos-electron.bat` y
+`GUIA-INSTALACION-Y-USO.md`.
 
 El ancho del ticket impreso se controla con una sola variable en
 `public/index.html` (`--receipt-width`, dentro de `:root`). Por defecto está
@@ -132,16 +120,10 @@ npm test
 ## Notas para quien siga desarrollando esto
 
 - Este proyecto corre 100% local (Express + SQLite vía `better-sqlite3`). No
-  necesita internet para operar ni depende de Vercel/Postgres — esas piezas
-  (`database-postgres.js`, `repository.js`) siguen en el repo por si algún día
-  se quiere una instancia en la nube, pero no se usan en la instalación local
-  y no se mantienen activamente.
-- `routes/pos-routes.js`, `services/pos-core-service.js` y el namespace `pos`
-  de `database.js` son un backend anterior (tickets/turnos/ventas con un solo
-  método de pago, brazaletes con entrada/salida) que ya no usa el frontend.
-  Tienen sus propias pruebas y siguen pasando, pero son candidatos a
-  eliminarse si nadie los necesita.
-- Las rutas legacy basadas en la tabla `registros` (`/api/historial`,
-  `/api/reportes`, `/api/exportar`, `/api/adentro`, `/api/catalogo` dentro de
-  `create-app.js`) tampoco las usa la Caja actual; existen desde antes de
-  este rediseño.
+  necesita internet para operar.
+- `services/demo-repository.js` y `vercel.json` existen solo para una demo de
+  solo-lectura en Vercel (UI navegable para mostrarle al cliente); no se usan
+  en la instalación local ni en el ejecutable de Electron.
+- Todo el flujo real (login, turnos, ventas, brazaletes, historial) vive en
+  `services/caja-repository.js` detrás de `routes/caja-routes.js` — es el
+  único backend, no hay rutas ni tablas legacy paralelas.

@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   /**
    * Cierra la aplicación. El frontend DEBE validar el PIN de administrador
-   * antes de llamar esto (botón "Salir" del modo kiosko).
+   * antes de llamar esto (botón "Salir / Apagar" del menú).
    * Devuelve Promise<{ ok: boolean }>
    */
   quitApp: () => ipcRenderer.invoke('quit-app'),
