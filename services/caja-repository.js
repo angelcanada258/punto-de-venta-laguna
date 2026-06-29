@@ -20,6 +20,17 @@ function ensureCajaSchema(db) {
       creado_en INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS caja_auditoria (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      timestamp INTEGER NOT NULL,
+      actor TEXT,
+      accion TEXT NOT NULL,
+      objetivo TEXT,
+      detalle TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_caja_auditoria_timestamp ON caja_auditoria(timestamp DESC);
+
     CREATE TABLE IF NOT EXISTS caja_turnos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       operador_apertura TEXT NOT NULL,
@@ -122,18 +133,27 @@ function ensureCajaSchema(db) {
     db.exec('ALTER TABLE caja_venta_pagos RENAME COLUMN billete_recibido TO monto_recibido');
   }
 
+  // Migración: marca de "debe cambiar su PIN" para forzar el cambio de
+  // credenciales por defecto y de PINs reseteados por un admin.
+  const usuarioColumns = new Set(
+    db.prepare('PRAGMA table_info(usuarios)').all().map((c) => c.name)
+  );
+  if (!usuarioColumns.has('debe_cambiar_pin')) {
+    db.exec('ALTER TABLE usuarios ADD COLUMN debe_cambiar_pin INTEGER NOT NULL DEFAULT 0');
+  }
+
   const userCount = db.prepare('SELECT COUNT(*) c FROM usuarios').get().c;
   if (userCount === 0) {
     const insertUser = db.prepare(`
-      INSERT INTO usuarios(usuario, pin_hash, rol, activo, creado_en)
-      VALUES (?, ?, ?, 1, ?)
+      INSERT INTO usuarios(usuario, pin_hash, rol, activo, creado_en, debe_cambiar_pin)
+      VALUES (?, ?, ?, 1, ?, 1)
     `);
     const now = Date.now();
     insertUser.run('admin', hashPin('1234'), 'admin', now);
     insertUser.run('cajera', hashPin('0000'), 'cajera', now);
     console.warn(
       '[Kaan Luum] Se crearon usuarios por defecto (admin/1234, cajera/0000). ' +
-      'Cámbialos en cuanto puedas: ver "Cambiar PIN" en el panel de administración.'
+      'Se les pedirá cambiar el PIN en su primer inicio de sesión.'
     );
   }
 
@@ -146,6 +166,50 @@ function ensureCajaSchema(db) {
 
 function createCajaRepository(db) {
   ensureCajaSchema(db);
+
+  // Bloqueo temporal de PIN tras varios intentos fallidos. En memoria: se
+  // reinicia con la app, lo cual es aceptable porque la amenaza es alguien
+  // probando PINs a mano en el touchscreen físico, no un ataque remoto
+  // (el servidor solo escucha en 127.0.0.1).
+  const MAX_INTENTOS = 5;
+  const BLOQUEO_MS = 60_000;
+  const intentosPin = new Map();
+
+  function asegurarNoBloqueado(usuario) {
+    const estado = intentosPin.get(usuario);
+    if (estado && estado.lockedUntil > Date.now()) {
+      const segundos = Math.ceil((estado.lockedUntil - Date.now()) / 1000);
+      throw domainError(429, `Demasiados intentos. Espera ${segundos} segundos e inténtalo de nuevo.`);
+    }
+  }
+
+  function registrarIntentoFallido(usuario) {
+    const estado = intentosPin.get(usuario) || { fails: 0, lockedUntil: 0 };
+    estado.fails += 1;
+    if (estado.fails >= MAX_INTENTOS) {
+      estado.lockedUntil = Date.now() + BLOQUEO_MS;
+      estado.fails = 0;
+      registrarAuditoria({ actor: usuario, accion: 'login_bloqueado', objetivo: usuario, detalle: `Bloqueado ${BLOQUEO_MS / 1000}s por intentos fallidos.` });
+    }
+    intentosPin.set(usuario, estado);
+  }
+
+  function limpiarIntentos(usuario) {
+    intentosPin.delete(usuario);
+  }
+
+  function registrarAuditoria({ actor, accion, objetivo, detalle }) {
+    db.prepare(`
+      INSERT INTO caja_auditoria(timestamp, actor, accion, objetivo, detalle)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(Date.now(), actor || null, accion, objetivo || null, detalle || null);
+  }
+
+  function obtenerAuditoria(limite = 200) {
+    return db.prepare(`
+      SELECT * FROM caja_auditoria ORDER BY timestamp DESC LIMIT ?
+    `).all(Math.min(Number(limite) || 200, 1000));
+  }
 
   function insertMovement(data) {
     db.prepare(`
@@ -189,22 +253,30 @@ function createCajaRepository(db) {
 
   function login({ usuario, pin }) {
     const clean = String(usuario || '').trim().toLowerCase();
+    asegurarNoBloqueado(clean);
     const user = db.prepare('SELECT * FROM usuarios WHERE usuario = ? AND activo = 1').get(clean);
     if (!user || !verifyPin(pin, user.pin_hash)) {
+      registrarIntentoFallido(clean);
+      registrarAuditoria({ actor: clean, accion: 'login_fallido', objetivo: clean });
       throw domainError(401, 'Usuario o PIN incorrectos.');
     }
-    return { usuario: user.usuario, rol: user.rol };
+    limpiarIntentos(clean);
+    return { usuario: user.usuario, rol: user.rol, debe_cambiar_pin: Boolean(user.debe_cambiar_pin) };
   }
 
   function cambiarPin({ usuario, pinActual, pinNuevo }) {
     const clean = String(usuario || '').trim().toLowerCase();
+    asegurarNoBloqueado(clean);
     const user = db.prepare('SELECT * FROM usuarios WHERE usuario = ? AND activo = 1').get(clean);
     if (!user || !verifyPin(pinActual, user.pin_hash)) {
+      registrarIntentoFallido(clean);
       throw domainError(401, 'PIN actual incorrecto.');
     }
+    limpiarIntentos(clean);
     const nuevo = String(pinNuevo || '').trim();
     if (nuevo.length < 4) throw domainError(400, 'El nuevo PIN debe tener al menos 4 caracteres.');
-    db.prepare('UPDATE usuarios SET pin_hash = ? WHERE usuario = ?').run(hashPin(nuevo), clean);
+    db.prepare('UPDATE usuarios SET pin_hash = ?, debe_cambiar_pin = 0 WHERE usuario = ?').run(hashPin(nuevo), clean);
+    registrarAuditoria({ actor: clean, accion: 'cambiar_pin', objetivo: clean });
     return { usuario: clean };
   }
 
@@ -214,7 +286,7 @@ function createCajaRepository(db) {
     `).all().map((row) => ({ ...row, activo: Boolean(row.activo) }));
   }
 
-  function crearUsuario({ usuario, pin, rol }) {
+  function crearUsuario({ usuario, pin, rol, actor }) {
     const clean = String(usuario || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,30}$/.test(clean)) {
       throw domainError(400, 'El nombre de usuario debe tener 3 a 30 letras/números (sin espacios ni acentos).');
@@ -229,9 +301,10 @@ function createCajaRepository(db) {
       throw domainError(409, `Ya existe un usuario llamado "${clean}".`);
     }
     db.prepare(`
-      INSERT INTO usuarios(usuario, pin_hash, rol, activo, creado_en)
-      VALUES (?, ?, ?, 1, ?)
+      INSERT INTO usuarios(usuario, pin_hash, rol, activo, creado_en, debe_cambiar_pin)
+      VALUES (?, ?, ?, 1, ?, 1)
     `).run(clean, hashPin(pinLimpio), rolLimpio, Date.now());
+    registrarAuditoria({ actor, accion: 'crear_usuario', objetivo: clean, detalle: `rol=${rolLimpio}` });
     return { usuario: clean, rol: rolLimpio };
   }
 
@@ -248,9 +321,10 @@ function createCajaRepository(db) {
     `).get(excluyendo || '').c;
   }
 
-  function editarUsuario({ usuario, nuevoUsuario, nuevoPin, nuevoRol }) {
+  function editarUsuario({ usuario, nuevoUsuario, nuevoPin, nuevoRol, actor }) {
     const actual = getUsuarioOr404(usuario);
     const updates = {};
+    const cambios = [];
 
     if (nuevoUsuario !== undefined && nuevoUsuario !== null && String(nuevoUsuario).trim() !== '') {
       const limpio = String(nuevoUsuario).trim().toLowerCase();
@@ -261,6 +335,7 @@ function createCajaRepository(db) {
         throw domainError(409, `Ya existe un usuario llamado "${limpio}".`);
       }
       updates.usuario = limpio;
+      cambios.push(`usuario: ${actual.usuario} → ${limpio}`);
     }
 
     if (nuevoRol !== undefined && nuevoRol !== null && String(nuevoRol).trim() !== '') {
@@ -272,12 +347,16 @@ function createCajaRepository(db) {
         throw domainError(409, 'No puedes quitar el rol de admin al único administrador activo.');
       }
       updates.rol = rolLimpio;
+      cambios.push(`rol: ${actual.rol} → ${rolLimpio}`);
     }
 
     if (nuevoPin !== undefined && nuevoPin !== null && String(nuevoPin).trim() !== '') {
       const pinLimpio = String(nuevoPin).trim();
       if (pinLimpio.length < 4) throw domainError(400, 'El nuevo PIN debe tener al menos 4 caracteres.');
       updates.pin_hash = hashPin(pinLimpio);
+      // El admin eligió este PIN: la persona debe poner uno propio y secreto.
+      updates.debe_cambiar_pin = 1;
+      cambios.push('PIN reseteado');
     }
 
     if (Object.keys(updates).length === 0) {
@@ -288,30 +367,34 @@ function createCajaRepository(db) {
     db.prepare(`UPDATE usuarios SET ${sets} WHERE usuario = ?`)
       .run(...Object.values(updates), actual.usuario);
 
+    registrarAuditoria({ actor, accion: 'editar_usuario', objetivo: actual.usuario, detalle: cambios.join('; ') });
     return { usuario: updates.usuario || actual.usuario };
   }
 
-  function desactivarUsuario(usuario) {
+  function desactivarUsuario(usuario, actor) {
     const actual = getUsuarioOr404(usuario);
     if (actual.rol === 'admin' && contarAdminsActivos(actual.usuario) === 0) {
       throw domainError(409, 'No puedes desactivar al único administrador activo.');
     }
     db.prepare('UPDATE usuarios SET activo = 0 WHERE usuario = ?').run(actual.usuario);
+    registrarAuditoria({ actor, accion: 'desactivar_usuario', objetivo: actual.usuario });
     return { usuario: actual.usuario };
   }
 
-  function activarUsuario(usuario) {
+  function activarUsuario(usuario, actor) {
     const actual = getUsuarioOr404(usuario);
     db.prepare('UPDATE usuarios SET activo = 1 WHERE usuario = ?').run(actual.usuario);
+    registrarAuditoria({ actor, accion: 'activar_usuario', objetivo: actual.usuario });
     return { usuario: actual.usuario };
   }
 
-  function eliminarUsuario(usuario) {
+  function eliminarUsuario(usuario, actor) {
     const actual = getUsuarioOr404(usuario);
     if (actual.rol === 'admin' && contarAdminsActivos(actual.usuario) === 0) {
       throw domainError(409, 'No puedes eliminar al único administrador activo.');
     }
     db.prepare('DELETE FROM usuarios WHERE usuario = ?').run(actual.usuario);
+    registrarAuditoria({ actor, accion: 'eliminar_usuario', objetivo: actual.usuario });
     return { usuario: actual.usuario };
   }
 
@@ -951,7 +1034,8 @@ function createCajaRepository(db) {
     obtenerCorteDeTurno,
     obtenerDashboard,
     obtenerHistorialTurno: (turnoId, limite) => obtenerHistorialTurno(turnoId ?? getOpenShift()?.id, limite),
-    listarTurnosCerrados
+    listarTurnosCerrados,
+    obtenerAuditoria
   };
 }
 

@@ -49,7 +49,8 @@ function createCajaRouter(repository, opciones = {}) {
       const usuario = await repository.crearUsuario({
         usuario: req.body?.usuario,
         pin: req.body?.pin,
-        rol: req.body?.rol
+        rol: req.body?.rol,
+        actor: req.body?.actor
       });
       res.status(201).json({ success: true, ...usuario });
     } catch (error) {
@@ -63,7 +64,8 @@ function createCajaRouter(repository, opciones = {}) {
         usuario: req.params.usuario,
         nuevoUsuario: req.body?.usuario,
         nuevoPin: req.body?.pin,
-        nuevoRol: req.body?.rol
+        nuevoRol: req.body?.rol,
+        actor: req.body?.actor
       });
       res.json({ success: true, ...result });
     } catch (error) {
@@ -73,7 +75,7 @@ function createCajaRouter(repository, opciones = {}) {
 
   router.delete('/usuarios/:usuario', async (req, res, next) => {
     try {
-      const result = await repository.eliminarUsuario(req.params.usuario);
+      const result = await repository.eliminarUsuario(req.params.usuario, req.body?.actor);
       res.json({ success: true, ...result });
     } catch (error) {
       next(error);
@@ -82,7 +84,7 @@ function createCajaRouter(repository, opciones = {}) {
 
   router.post('/usuarios/:usuario/desactivar', async (req, res, next) => {
     try {
-      const result = await repository.desactivarUsuario(req.params.usuario);
+      const result = await repository.desactivarUsuario(req.params.usuario, req.body?.actor);
       res.json({ success: true, ...result });
     } catch (error) {
       next(error);
@@ -91,7 +93,7 @@ function createCajaRouter(repository, opciones = {}) {
 
   router.post('/usuarios/:usuario/activar', async (req, res, next) => {
     try {
-      const result = await repository.activarUsuario(req.params.usuario);
+      const result = await repository.activarUsuario(req.params.usuario, req.body?.actor);
       res.json({ success: true, ...result });
     } catch (error) {
       next(error);
@@ -216,6 +218,15 @@ function createCajaRouter(repository, opciones = {}) {
   router.get('/dashboard', async (_req, res, next) => {
     try {
       res.json({ success: true, ...(await repository.obtenerDashboard()) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/auditoria', async (req, res, next) => {
+    try {
+      const limite = Number(req.query.limite) || 200;
+      res.json({ success: true, auditoria: await repository.obtenerAuditoria(limite) });
     } catch (error) {
       next(error);
     }

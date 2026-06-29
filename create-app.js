@@ -4,6 +4,7 @@ const cors = require('cors');
 const repository = require('./repository');
 const { createCajaRouter } = require('./routes/caja-routes');
 const { createRespaldos } = require('./services/respaldos');
+const { createLogger } = require('./services/logger');
 
 function createApp(dataRepository = repository) {
   const app = express();
@@ -17,6 +18,9 @@ function createApp(dataRepository = repository) {
     dataDir: process.env.KAAN_DATA_DIR,
     repository: dataRepository.caja
   });
+
+  // Log de errores en archivo (mismo criterio: no-op sin KAAN_DATA_DIR).
+  const logger = createLogger({ dataDir: process.env.KAAN_DATA_DIR });
 
   app.use('/api/caja', createCajaRouter(dataRepository.caja, { respaldos }));
 
@@ -36,7 +40,7 @@ function createApp(dataRepository = repository) {
       (error instanceof SyntaxError && 'body' in error ? 400 : 500);
     const message =
       status === 500 ? 'Ocurrió un error interno en el servidor.' : error.message;
-    if (status === 500) console.error(error);
+    if (status === 500) logger.error('http-500', error);
     res.status(status).json({ success: false, error: message });
   });
 

@@ -8,6 +8,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { createLogger } = require('./services/logger');
 
 // ── Puerto del servidor Express ──────────────────────────────────────────────
 const PORT = 3000;
@@ -15,6 +16,12 @@ const PORT = 3000;
 // ── Variables globales ───────────────────────────────────────────────────────
 let mainWindow = null;
 let serverStarted = false;
+let logger = { error: (ctx, err) => console.error(`[${ctx}]`, err), warn: (ctx, msg) => console.warn(`[${ctx}]`, msg) };
+
+// Captura errores que de otra forma solo se verían en una consola que el
+// usuario nunca abre, y que harían que la app se cierre sin explicación.
+process.on('uncaughtException', (err) => logger.error('uncaughtException', err));
+process.on('unhandledRejection', (err) => logger.error('unhandledRejection', err));
 
 // ── 0. Una sola instancia ────────────────────────────────────────────────────
 // Evita que se abran dos copias del POS (p. ej. acceso directo + arranque
@@ -54,7 +61,7 @@ function migrarDesdeAppData(nuevoDir) {
     }
     console.log(`[Kaan Luum] BD migrada de ${viejoDir} a ${nuevoDir}`);
   } catch (err) {
-    console.error('[Kaan Luum] No se pudo migrar la BD desde %APPDATA%:', err);
+    logger.error('migrar-bd-appdata', err);
   }
 }
 
@@ -78,11 +85,13 @@ function startServer() {
   serverStarted = true;
 
   const dataDir = resolveDataDir();
+  logger = createLogger({ dataDir });
+
   try {
     prepararCarpetas(dataDir);
     migrarDesdeAppData(dataDir);
   } catch (err) {
-    console.error('[Kaan Luum] Error preparando carpeta de datos:', err);
+    logger.error('preparar-carpeta-datos', err);
   }
 
   process.env.ELECTRON_APP_DATA = dataDir;     // mantenido por compatibilidad
@@ -97,7 +106,7 @@ function startServer() {
       console.log(`[Kaan Luum] Carpeta de datos: ${dataDir}`);
     });
   } catch (err) {
-    console.error('[Kaan Luum] Error al iniciar servidor:', err);
+    logger.error('iniciar-servidor', err);
   }
 }
 
@@ -114,7 +123,7 @@ function configurarArranqueAutomatico() {
       args: []
     });
   } catch (err) {
-    console.error('[Kaan Luum] No se pudo configurar el arranque automático:', err);
+    logger.error('arranque-automatico', err);
   }
 }
 

@@ -371,3 +371,73 @@ test('selling without an open shift is rejected', async () => {
 
   assert.equal(result.response.status, 409);
 });
+
+test('five consecutive wrong PINs lock the account temporarily', async () => {
+  for (let i = 0; i < 5; i += 1) {
+    const attempt = await request('/api/caja/login', {
+      method: 'POST',
+      body: JSON.stringify({ usuario: 'cajera', pin: 'wrong' })
+    });
+    assert.equal(attempt.response.status, 401);
+  }
+
+  const lockedOut = await request('/api/caja/login', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'cajera', pin: '0000' })
+  });
+  assert.equal(lockedOut.response.status, 429);
+
+  // A different user is unaffected by another user's lockout.
+  const otherUser = await request('/api/caja/login', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'admin', pin: '1234' })
+  });
+  assert.equal(otherUser.response.status, 200);
+});
+
+test('default and reset PINs must be changed, and changing one clears the flag', async () => {
+  const seeded = await request('/api/caja/login', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'admin', pin: '1234' })
+  });
+  assert.equal(seeded.body.debe_cambiar_pin, true);
+
+  await request('/api/caja/cambiar-pin', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'admin', pin_actual: '1234', pin_nuevo: '4321' })
+  });
+  const afterChange = await request('/api/caja/login', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'admin', pin: '4321' })
+  });
+  assert.equal(afterChange.body.debe_cambiar_pin, false);
+
+  await request('/api/caja/usuarios', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'nueva', pin: '5555', rol: 'cajera' })
+  });
+  const created = await request('/api/caja/login', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'nueva', pin: '5555' })
+  });
+  assert.equal(created.body.debe_cambiar_pin, true);
+});
+
+test('user-management actions and PIN changes are recorded in the audit log', async () => {
+  await request('/api/caja/usuarios', {
+    method: 'POST',
+    body: JSON.stringify({ usuario: 'sofia', pin: '5555', rol: 'cajera', actor: 'admin' })
+  });
+  await request('/api/caja/usuarios/sofia/desactivar', {
+    method: 'POST',
+    body: JSON.stringify({ actor: 'admin' })
+  });
+
+  const auditoria = await request('/api/caja/auditoria');
+  const acciones = auditoria.body.auditoria.map((a) => a.accion);
+
+  assert.ok(acciones.includes('crear_usuario'));
+  assert.ok(acciones.includes('desactivar_usuario'));
+  const creado = auditoria.body.auditoria.find((a) => a.accion === 'crear_usuario' && a.objetivo === 'sofia');
+  assert.equal(creado.actor, 'admin');
+});

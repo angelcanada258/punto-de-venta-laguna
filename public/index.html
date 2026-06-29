@@ -272,6 +272,24 @@ button,input,select{font:inherit} :focus-visible{outline:2px solid var(--brand);
   </div>
 </div>
 
+<div id="pinChangeOverlay" class="overlay">
+  <div class="modal">
+    <h2>Cambiar PIN</h2>
+    <p id="pinChangeHint" class="hint" style="margin-top:8px">Elige un PIN nuevo que solo tú conozcas.</p>
+    <label style="font-size:13px;font-weight:bold">PIN actual</label>
+    <input id="pinChangeActual" type="password" placeholder="****" autocomplete="off" inputmode="numeric" />
+    <label style="font-size:13px;font-weight:bold;margin-top:12px">PIN nuevo (mínimo 4 dígitos)</label>
+    <input id="pinChangeNuevo" type="password" placeholder="****" autocomplete="off" inputmode="numeric" />
+    <label style="font-size:13px;font-weight:bold;margin-top:12px">Confirmar PIN nuevo</label>
+    <input id="pinChangeConfirmar" type="password" placeholder="****" autocomplete="off" inputmode="numeric" />
+    <p id="pinChangeErr" style="color:var(--danger);font-size:13px;display:none"></p>
+    <div style="display:flex;gap:10px">
+      <button class="btn-secondary" style="margin-top:0;flex:1" id="pinChangeCancelBtn" onclick="cerrarPinChangeModal()">Cancelar</button>
+      <button class="btn-primary" style="margin-top:0;flex:1" onclick="confirmarCambioPin()"><span>Guardar</span><span>✓</span></button>
+    </div>
+  </div>
+</div>
+
 <div class="app no-print" id="appShell">
   <aside class="sidebar" id="sidebar">
     <div class="logo"><div class="logo-mark">≋</div><div><h2>Kaan Luum</h2><span>Punto de venta</span></div></div>
@@ -286,7 +304,9 @@ button,input,select{font:inherit} :focus-visible{outline:2px solid var(--brand);
       <div class="sidebar-status">
         <div id="sidebarUser">—</div>
         <div id="sidebarTurno">Turno cerrado</div>
+        <div id="sidebarTurnoAviso" style="display:none;color:var(--danger);font-size:12px;font-weight:bold;margin-top:4px"></div>
       </div>
+      <button class="logout" onclick="pedirCambioPin(false)">Cambiar mi PIN</button>
       <button class="logout" onclick="logout()">Cerrar sesión</button>
       <button class="logout" id="btnSalir" onclick="pedirSalir()" style="color:#ffd0d0">⏻ Salir / Apagar</button>
     </nav>
@@ -535,6 +555,11 @@ button,input,select{font:inherit} :focus-visible{outline:2px solid var(--brand);
           <span class="eyebrow">Trazabilidad</span><h2>Historial del turno actual</h2>
           <div style="overflow:auto"><table class="table"><thead><tr><th>Fecha</th><th>Tipo</th><th>Concepto</th><th>Método</th><th>Monto</th></tr></thead><tbody id="historyRows"></tbody></table></div>
         </div>
+        <div class="card" style="margin-top:16px">
+          <span class="eyebrow">Seguridad</span><h2>Auditoría de seguridad</h2>
+          <p class="hint">Quién creó, editó o eliminó usuarios, cambios de PIN e intentos de acceso bloqueados.</p>
+          <div style="overflow:auto"><table class="table"><thead><tr><th>Fecha</th><th>Quién</th><th>Acción</th><th>Sobre</th><th>Detalle</th></tr></thead><tbody id="auditRows"></tbody></table></div>
+        </div>
       </div>
     </section>
 
@@ -749,8 +774,62 @@ async function doLogin() {
     err.style.display = 'none';
     document.getElementById('loginPin').value = '';
     document.getElementById('loginOverlay').classList.remove('active');
+    if (result.debe_cambiar_pin) {
+      pedirCambioPin(true);
+      return;
+    }
     applyRole();
     await checkShift();
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = 'block';
+  }
+}
+
+// ── Cambiar PIN: obligatorio en el primer ingreso (PIN por defecto o
+// reseteado por un admin) o voluntario desde el botón del sidebar ───────────
+let pinChangeForzado = false;
+
+function pedirCambioPin(forzado) {
+  pinChangeForzado = !!forzado;
+  document.getElementById('pinChangeErr').style.display = 'none';
+  document.getElementById('pinChangeActual').value = '';
+  document.getElementById('pinChangeNuevo').value = '';
+  document.getElementById('pinChangeConfirmar').value = '';
+  document.getElementById('pinChangeCancelBtn').hidden = pinChangeForzado;
+  document.getElementById('pinChangeHint').textContent = pinChangeForzado
+    ? 'Por seguridad, debes cambiar tu PIN antes de continuar.'
+    : 'Elige un PIN nuevo que solo tú conozcas.';
+  document.getElementById('pinChangeOverlay').classList.add('active');
+  setTimeout(() => document.getElementById('pinChangeActual').focus(), 50);
+}
+
+function cerrarPinChangeModal() {
+  if (pinChangeForzado) return;
+  document.getElementById('pinChangeOverlay').classList.remove('active');
+}
+
+async function confirmarCambioPin() {
+  const err = document.getElementById('pinChangeErr');
+  err.style.display = 'none';
+  const actual = document.getElementById('pinChangeActual').value;
+  const nuevo = document.getElementById('pinChangeNuevo').value;
+  const confirmar = document.getElementById('pinChangeConfirmar').value;
+  if (!actual) { err.textContent = 'Escribe tu PIN actual.'; err.style.display = 'block'; return; }
+  if (nuevo.length < 4) { err.textContent = 'El PIN nuevo debe tener al menos 4 caracteres.'; err.style.display = 'block'; return; }
+  if (nuevo !== confirmar) { err.textContent = 'Los PIN nuevos no coinciden.'; err.style.display = 'block'; return; }
+  try {
+    await api('/api/caja/cambiar-pin', {
+      method: 'POST',
+      body: JSON.stringify({ usuario: session.usuario, pin_actual: actual, pin_nuevo: nuevo })
+    });
+    const eraForzado = pinChangeForzado;
+    pinChangeForzado = false;
+    document.getElementById('pinChangeOverlay').classList.remove('active');
+    if (eraForzado) {
+      applyRole();
+      await checkShift();
+    }
   } catch (e) {
     err.textContent = e.message;
     err.style.display = 'block';
@@ -841,6 +920,14 @@ async function checkShift() {
   }
   document.getElementById('shiftOverlay').classList.remove('active');
   document.getElementById('sidebarTurno').textContent = 'Turno #' + turno.id + ' · abierto';
+  const avisoEl = document.getElementById('sidebarTurnoAviso');
+  const horasAbierto = (Date.now() - turno.abierto_en) / 3600000;
+  if (horasAbierto > 16) {
+    avisoEl.textContent = '⚠️ Lleva abierto ' + Math.floor(horasAbierto) + ' h — revisa si olvidaron cerrarlo';
+    avisoEl.style.display = 'block';
+  } else {
+    avisoEl.style.display = 'none';
+  }
   await loadCatalog();
   await refreshAll();
 }
@@ -1685,16 +1772,33 @@ async function printCorte() {
   await doPrint();
 }
 
+const AUDITORIA_LABEL = {
+  crear_usuario: 'Usuario creado',
+  editar_usuario: 'Usuario editado',
+  eliminar_usuario: 'Usuario eliminado',
+  activar_usuario: 'Usuario reactivado',
+  desactivar_usuario: 'Usuario desactivado',
+  cambiar_pin: 'PIN cambiado',
+  login_fallido: 'Intento de acceso fallido',
+  login_bloqueado: 'Acceso bloqueado temporalmente'
+};
+
 async function renderHistory() {
   if (!turno) return;
-  const [historial, cerrados] = await Promise.all([
+  const [historial, cerrados, auditoria] = await Promise.all([
     api('/api/caja/historial?turno_id=' + turno.id),
-    api('/api/caja/turnos/cerrados?limite=15')
+    api('/api/caja/turnos/cerrados?limite=15'),
+    api('/api/caja/auditoria?limite=100')
   ]);
   const rows = historial.movimientos;
   document.getElementById('historyRows').innerHTML = rows.length
     ? rows.map((m) => '<tr><td>' + fmtDate(m.timestamp) + '</td><td>' + m.tipo + '</td><td>' + (m.concepto || '—') + '</td><td>' + (m.metodo_pago ? paymentLabel(m.metodo_pago) : '—') + '</td><td>' + (m.metodo_pago === 'dolar' && m.monto_usd ? moneyUsd(m.monto_usd) : money(m.monto)) + '</td></tr>').join('')
     : '<tr><td colspan="5"><div class="empty">Sin movimientos registrados en este turno.</div></td></tr>';
+
+  const auditRows = auditoria.auditoria || [];
+  document.getElementById('auditRows').innerHTML = auditRows.length
+    ? auditRows.map((a) => '<tr><td>' + fmtDate(a.timestamp) + '</td><td>' + (a.actor || '—') + '</td><td>' + (AUDITORIA_LABEL[a.accion] || a.accion) + '</td><td>' + (a.objetivo || '—') + '</td><td>' + (a.detalle || '—') + '</td></tr>').join('')
+    : '<tr><td colspan="5"><div class="empty">Sin eventos de seguridad registrados.</div></td></tr>';
 
   document.getElementById('pastShiftsList').innerHTML = cerrados.turnos.length
     ? cerrados.turnos.map((t) => {
@@ -1740,7 +1844,7 @@ async function crearUsuario() {
   try {
     await api('/api/caja/usuarios', {
       method: 'POST',
-      body: JSON.stringify({ usuario: nameInput.value.trim(), pin: pinInput.value, rol: newUserRole })
+      body: JSON.stringify({ usuario: nameInput.value.trim(), pin: pinInput.value, rol: newUserRole, actor: session.usuario })
     });
     nameInput.value = '';
     pinInput.value = '';
@@ -1838,7 +1942,7 @@ async function guardarEdicionUsuario(usuarioActual) {
   try {
     await api('/api/caja/usuarios/' + encodeURIComponent(usuarioActual), {
       method: 'PUT',
-      body: JSON.stringify({ usuario: nuevoNombre, pin: nuevoPin, rol: editUserRole })
+      body: JSON.stringify({ usuario: nuevoNombre, pin: nuevoPin, rol: editUserRole, actor: session.usuario })
     });
     editingUser = null;
     await renderUsers();
@@ -1850,7 +1954,10 @@ async function guardarEdicionUsuario(usuarioActual) {
 async function desactivarUsuario(usuario) {
   if (!confirm('¿Desactivar a "' + usuario + '"? Ya no podrá iniciar sesión, pero puedes reactivarlo después.')) return;
   try {
-    await api('/api/caja/usuarios/' + encodeURIComponent(usuario) + '/desactivar', { method: 'POST' });
+    await api('/api/caja/usuarios/' + encodeURIComponent(usuario) + '/desactivar', {
+      method: 'POST',
+      body: JSON.stringify({ actor: session.usuario })
+    });
     await renderUsers();
   } catch (e) {
     alert(e.message);
@@ -1859,7 +1966,10 @@ async function desactivarUsuario(usuario) {
 
 async function activarUsuario(usuario) {
   try {
-    await api('/api/caja/usuarios/' + encodeURIComponent(usuario) + '/activar', { method: 'POST' });
+    await api('/api/caja/usuarios/' + encodeURIComponent(usuario) + '/activar', {
+      method: 'POST',
+      body: JSON.stringify({ actor: session.usuario })
+    });
     await renderUsers();
   } catch (e) {
     alert(e.message);
@@ -1869,7 +1979,10 @@ async function activarUsuario(usuario) {
 async function eliminarUsuario(usuario) {
   if (!confirm('¿Eliminar definitivamente a "' + usuario + '"? Esto no se puede deshacer (sus ventas pasadas quedan registradas igual).')) return;
   try {
-    await api('/api/caja/usuarios/' + encodeURIComponent(usuario), { method: 'DELETE' });
+    await api('/api/caja/usuarios/' + encodeURIComponent(usuario), {
+      method: 'DELETE',
+      body: JSON.stringify({ actor: session.usuario })
+    });
     await renderUsers();
   } catch (e) {
     alert(e.message);
